@@ -11,7 +11,7 @@ internal static class Program
         string? directory = Environment.GetEnvironmentVariable("CLASSTETRIS_SAVE_DIR");
         if (string.IsNullOrWhiteSpace(directory))
             directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClassTetris");
-        using var form = new GameForm(new HighScoreStore(directory));
+        using var form = new GameForm(new HighScoreStore(directory), new ProgressStore(directory));
         Application.Run(form);
     }
 }

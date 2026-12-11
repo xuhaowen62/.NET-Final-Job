@@ -168,6 +168,7 @@ public sealed class RoundReplayTests
         playback.Restart();
         Assert.IsNull(playback.Fault);
         Assert.AreEqual(0, playback.Round.Tick);
+        Assert.ThrowsException<InvalidDataException>(() => LiveRound.Restore(clip));
     }
 
     [TestMethod]
@@ -190,16 +191,119 @@ public sealed class RoundReplayTests
         Assert.AreEqual(1, Directory.GetFiles(_directory).Length);
     }
 
+    [DataTestMethod]
+    [DataRow(GameMode.Solo)]
+    [DataRow(GameMode.Versus)]
+    [DataRow(GameMode.Spectate)]
+    public void AutosaveRestoresTheRoundAndAppendsNewMovesWithoutLosingHistory(GameMode mode)
+    {
+        var original = new LiveRound(mode, 9182);
+        if (mode != GameMode.Spectate)
+        {
+            Assert.IsTrue(original.ApplyHuman(GameAction.Left));
+            Assert.IsTrue(original.ApplyHuman(GameAction.HardDrop));
+        }
+        for (int i = 0; i < 197; i++) original.Step();
+        if (mode != GameMode.Spectate) Assert.IsTrue(original.ApplyHuman(GameAction.Right));
+
+        var store = new ProgressStore(_directory);
+        Assert.IsNull(store.Save(original));
+        var (restored, notice) = new ProgressStore(_directory).Load();
+        Assert.IsNull(notice);
+        Assert.IsNotNull(restored);
+        AssertSameRound(original.Round, restored.Round);
+        CollectionAssert.AreEqual(original.Capture().Moves.ToArray(), restored.Capture().Moves.ToArray());
+
+        if (mode != GameMode.Spectate)
+        {
+            Assert.IsTrue(original.ApplyHuman(GameAction.HardDrop));
+            Assert.IsTrue(restored.ApplyHuman(GameAction.HardDrop));
+        }
+        for (int i = 0; i < 61; i++)
+        {
+            original.Step();
+            restored.Step();
+            AssertSameRound(original.Round, restored.Round);
+        }
+        CollectionAssert.AreEqual(original.Capture().Moves.ToArray(), restored.Capture().Moves.ToArray());
+        PlayToEnd(restored.Round, new ReplayPlayback(restored.Capture()));
+        Assert.IsNull(store.Clear());
+        Assert.AreEqual((null, null), store.Load());
+    }
+
+    [TestMethod]
+    public void RestoringAtTickZeroRetainsThatTicksInputLimit()
+    {
+        var original = new LiveRound(GameMode.Solo, 7);
+        for (int i = 0; i < 128; i++)
+            Assert.IsTrue(original.ApplyHuman(i % 2 == 0 ? GameAction.Left : GameAction.Right));
+
+        var restored = LiveRound.Restore(original.Capture());
+        Assert.IsFalse(restored.ApplyHuman(GameAction.Left));
+        restored.Step();
+        Assert.IsTrue(restored.ApplyHuman(GameAction.Left));
+        PlayToEnd(restored.Round, new ReplayPlayback(restored.Capture()));
+    }
+
+    [TestMethod]
+    public void BrokenAutosaveIsIgnoredAndCanBeReplaced()
+    {
+        var store = new ProgressStore(_directory);
+        Assert.AreEqual((null, null), store.Load());
+        File.WriteAllText(Path.Combine(_directory, ProgressStore.FileName), "{broken");
+        var (round, notice) = store.Load();
+        Assert.IsNull(round);
+        Assert.IsNotNull(notice);
+        Assert.IsNull(store.Save(new LiveRound(GameMode.Solo, 7)));
+        Assert.AreEqual(7, store.Load().Round?.Round.Seed);
+    }
+
+    [TestMethod]
+    public void FinishedGameCannotBeSavedOrResumed()
+    {
+        var store = new ProgressStore(_directory);
+        var live = new LiveRound(GameMode.Solo, 7);
+        while (!live.Round.IsOver) Assert.IsTrue(live.ApplyHuman(GameAction.HardDrop));
+        Assert.IsNotNull(store.Save(live));
+        Assert.AreEqual((null, null), store.Load());
+
+        ReplayFile.Save(Path.Combine(_directory, ProgressStore.FileName), live.Capture());
+        var (round, notice) = store.Load();
+        Assert.IsNull(round);
+        Assert.IsNotNull(notice);
+    }
+
+    [TestMethod]
+    public void OccupiedAutosaveReportsFailureWithoutLosingTheOldRound()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("Windows sharing semantics only.");
+        var store = new ProgressStore(_directory);
+        Assert.IsNull(store.Save(new LiveRound(GameMode.Solo, 7)));
+        using (File.Open(Path.Combine(_directory, ProgressStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.IsNotNull(store.Load().Notice);
+            Assert.IsNotNull(store.Save(new LiveRound(GameMode.Solo, 8)));
+            Assert.IsNotNull(store.Clear());
+        }
+        Assert.AreEqual(7, store.Load().Round?.Round.Seed);
+        Assert.AreEqual(1, Directory.GetFiles(_directory).Length);
+    }
+
     private static void PlayToEnd(GameRound expected, ReplayPlayback playback)
     {
         for (int i = 0; i <= expected.Tick && !playback.Finished; i++) playback.Step();
         Assert.IsTrue(playback.Finished);
         Assert.IsNull(playback.Fault);
-        Assert.AreEqual(expected.Tick, playback.Round.Tick);
-        Assert.AreEqual(expected.Mode, playback.Round.Mode);
-        Assert.AreEqual(expected.Outcome, playback.Round.Outcome);
-        AssertSameBoard(expected.Main, playback.Round.Main);
-        if (expected.Opponent is { } ai) AssertSameBoard(ai, playback.Round.Opponent!);
+        AssertSameRound(expected, playback.Round);
+    }
+
+    private static void AssertSameRound(GameRound expected, GameRound actual)
+    {
+        Assert.AreEqual(expected.Tick, actual.Tick);
+        Assert.AreEqual(expected.Mode, actual.Mode);
+        Assert.AreEqual(expected.Outcome, actual.Outcome);
+        AssertSameBoard(expected.Main, actual.Main);
+        if (expected.Opponent is { } ai) AssertSameBoard(ai, actual.Opponent!);
     }
 
     private static void AssertSameBoard(GameState expected, GameState actual)

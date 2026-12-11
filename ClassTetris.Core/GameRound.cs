@@ -48,14 +48,33 @@ public sealed class GameRound
     }
 }
 
-public sealed class LiveRound(GameMode mode, int seed)
+public sealed class LiveRound
 {
     private const int AiIntervalTicks = 6;
     private readonly List<RecordedMove> _moves = [];
     private int _commandsThisTick;
     private bool _recordingFull;
 
-    public GameRound Round { get; } = new(mode, seed);
+    public LiveRound(GameMode mode, int seed) : this(new GameRound(mode, seed)) { }
+
+    private LiveRound(GameRound round) => Round = round;
+
+    public GameRound Round { get; }
+
+    public static LiveRound Restore(ReplayClip clip)
+    {
+        // Replay actual moves, not fresh AI decisions, to recover both boards and their timers.
+        var playback = new ReplayPlayback(clip);
+        while (!playback.Finished) playback.Step();
+        if (playback.Fault is { } fault) throw new InvalidDataException(fault);
+        if (playback.Round.IsOver) throw new InvalidDataException("存档中的对局已结束。");
+
+        var live = new LiveRound(playback.Round);
+        live._moves.AddRange(clip.Moves);
+        for (int i = clip.Moves.Length - 1; i >= 0 && clip.Moves[i].Tick == clip.EndTick; i--)
+            live._commandsThisTick++;
+        return live;
+    }
 
     public bool ApplyHuman(GameAction action) => Round.Mode != GameMode.Spectate && Apply(0, action);
 

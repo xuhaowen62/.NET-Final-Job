@@ -17,18 +17,21 @@ internal sealed class GameForm : Form
     private readonly HashSet<Keys> _pressed = [];
     private readonly GamePainter _painter = new();
     private readonly ScoreSession _scores;
+    private readonly ProgressStore _progress;
     private LiveRound _live = new(GameMode.Solo, Random.Shared.Next());
     private ReplayPlayback? _replay;
     private int _speedIndex = 1, _direction;
     private bool _started, _paused, _replayPaused, _softDrop, _fileBusy, _fileWarning, _closing, _allowExit;
+    private bool _hasSavedProgress;
     private long _lastFrame, _horizontalAt, _softAt;
     private double _unspentMs;
     private string? _fileNotice;
     private Command _hover;
 
-    public GameForm(HighScoreStore store)
+    public GameForm(HighScoreStore store, ProgressStore progress)
     {
         _scores = new ScoreSession(store);
+        _progress = progress;
         Text = "俄罗斯方块";
         AccessibleName = "俄罗斯方块游戏";
         AccessibleDescription = "回车开始。F1 单人，F2 人机对战，F3 AI 观战。方向键移动和旋转，空格落底，P 暂停，R 重开。F5 保存录像，F6 打开回放，F7 退出回放，F8 切换倍速。";
@@ -48,13 +51,52 @@ internal sealed class GameForm : Form
         base.OnShown(e);
         _lastFrame = _clock.ElapsedMilliseconds;
         _timer.Start();
+        _ = OfferResumeAsync();
+    }
+
+    private async Task OfferResumeAsync()
+    {
+        _fileBusy = true;
+        _fileNotice = "正在检查上局进度…";
+        Invalidate();
+        var (saved, notice) = await Task.Run(_progress.Load);
+        if (IsDisposed || _closing) return;
+
+        _fileNotice = notice;
+        _fileWarning = notice is not null;
+        if (saved is not null)
+        {
+            var resume = new TaskDialogButton("继续上局");
+            var restart = new TaskDialogButton("重新开始");
+            var choice = TaskDialog.ShowDialog(this, new TaskDialogPage
+            {
+                Caption = "恢复游戏进度",
+                Heading = "发现未完成的对局",
+                Text = "可以继续上局，或放弃旧进度并以相同模式开始新的一局。",
+                DefaultButton = resume,
+                Buttons = { resume, restart }
+            });
+            if (IsDisposed || _closing) return;
+            _hasSavedProgress = true;
+            if (choice == resume)
+            {
+                _live = saved;
+                _started = _paused = true;
+                ObserveRound();
+            }
+            else if (choice == restart) StartRound(saved.Round.Mode, start: true);
+            else _hasSavedProgress = false;
+        }
+        _fileBusy = false;
+        ResetControls();
+        Invalidate();
     }
 
     private GameRound Round => _replay?.Round ?? _live.Round;
     private RoundStage Stage => _replay is { } replay
         ? replay.Finished ? RoundStage.Finished : _replayPaused ? RoundStage.Paused : RoundStage.Running
         : !_started ? RoundStage.Ready : Round.IsOver ? RoundStage.Finished : _paused ? RoundStage.Paused : RoundStage.Running;
-    private ScreenState View => new(Round, Stage, _replay, ReplayRates[_speedIndex], _fileBusy);
+    private ScreenState View => new(Round, Stage, _replay, ReplayRates[_speedIndex], _fileBusy || _closing);
     private bool Playing => !_closing && !_fileBusy && Stage == RoundStage.Running;
     private bool Manual => _replay is null && Round.Mode != GameMode.Spectate && !Round.Main.IsOver && Playing;
 
@@ -93,7 +135,7 @@ internal sealed class GameForm : Form
             }
             if (before != Picture)
             {
-                if (_replay is null) ObserveScore();
+                if (_replay is null) ObserveRound();
                 Invalidate();
             }
         }
@@ -103,13 +145,24 @@ internal sealed class GameForm : Form
     private void Apply(GameAction action)
     {
         if (!Manual || !_live.ApplyHuman(action)) return;
-        ObserveScore();
+        ObserveRound();
         Invalidate();
     }
 
-    private void ObserveScore()
+    private void ObserveRound()
     {
         if (_started) _scores.Observe(Math.Max(_live.Round.Main.Score, _live.Round.Opponent?.Score ?? 0));
+        if (_live.Round.IsOver) DiscardSavedProgress();
+    }
+
+    private void DiscardSavedProgress()
+    {
+        if (!_hasSavedProgress) return;
+        var notice = _progress.Clear();
+        _hasSavedProgress = notice is not null;
+        if (notice is null) return;
+        _fileNotice = notice;
+        _fileWarning = true;
     }
 
     private void RunCommand(Command command)
@@ -161,12 +214,12 @@ internal sealed class GameForm : Form
 
     private void StartRound(GameMode mode, bool start)
     {
-        ObserveScore();
         // Keep the first preview when starting the round that was already prepared.
         if (_started || _live.Round.Mode != mode) _live = new(mode, Random.Shared.Next());
         _started = start;
         _paused = false;
         _fileNotice = null;
+        DiscardSavedProgress();
         ResetControls();
     }
 
@@ -360,21 +413,46 @@ internal sealed class GameForm : Form
     {
         base.OnFormClosing(e);
         if (e.Cancel || _allowExit || e.CloseReason == CloseReason.WindowsShutDown) return;
-        ObserveScore();
-        if (!_scores.NeedsFlush) return;
+        // Save the actual game, not the board currently displayed by replay mode.
+        bool saveCurrent = _started && !_live.Round.IsOver;
+        if (!saveCurrent && !_hasSavedProgress && !_scores.NeedsFlush && !_closing) return;
         e.Cancel = true;
         if (_closing) return;
         _closing = true;
         _timer.Stop();
-        _ = FinishCloseAsync();
+        if (saveCurrent)
+        {
+            _fileNotice = "正在保存本局进度…";
+            _fileWarning = false;
+        }
+        Invalidate();
+        _ = FinishCloseAsync(saveCurrent);
     }
 
-    private async Task FinishCloseAsync()
+    private async Task FinishCloseAsync(bool saveCurrent)
     {
         await Task.Yield();
-        await Task.WhenAny(_scores.FlushAsync(), Task.Delay(400));
+        var scoreFlush = _scores.NeedsFlush
+            ? Task.WhenAny(_scores.FlushAsync(), Task.Delay(400))
+            : Task.CompletedTask;
+        string? notice = saveCurrent ? await Task.Run(() => _progress.Save(_live)) :
+            _hasSavedProgress ? await Task.Run(_progress.Clear) : null;
+        await scoreFlush;
+        if (IsDisposed) return;
+        if (notice is not null && MessageBox.Show(this, $"{notice}\n\n仍要退出吗？", "进度存档",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            _closing = false;
+            _fileNotice = notice;
+            _fileWarning = true;
+            SetPaused(true);
+            ResetControls();
+            _timer.Start();
+            Invalidate();
+            return;
+        }
         _allowExit = true;
-        if (!IsDisposed) Close();
+        Close();
     }
 
     protected override void Dispose(bool disposing)
