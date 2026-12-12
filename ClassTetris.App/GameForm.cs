@@ -5,13 +5,15 @@ using ClassTetris.Core;
 
 namespace ClassTetris.App;
 
-internal enum Command { None, Primary, Restart, Solo, Versus, Spectate, SaveReplay, OpenReplay, ExitReplay, Speed }
+internal enum Command { None, Primary, Restart, Solo, Versus, Spectate, SaveReplay, OpenReplay, ExitReplay, Speed, GameSpeed }
 internal enum RoundStage { Ready, Running, Paused, Finished }
-internal readonly record struct ScreenState(GameRound Round, RoundStage Stage, ReplayPlayback? Replay, double Rate, bool Busy);
+internal readonly record struct ScreenState(GameRound Round, RoundStage Stage, ReplayPlayback? Replay, double Rate, bool Busy, double GameSpeed);
 
 internal sealed class GameForm : Form
 {
     private static readonly double[] ReplayRates = [0.5, 1, 2, 4];
+    private static readonly double[] GameSpeeds = [1, 2, 4];
+    private int _gameSpeedIndex;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
     private readonly HashSet<Keys> _pressed = [];
@@ -96,7 +98,7 @@ internal sealed class GameForm : Form
     private RoundStage Stage => _replay is { } replay
         ? replay.Finished ? RoundStage.Finished : _replayPaused ? RoundStage.Paused : RoundStage.Running
         : !_started ? RoundStage.Ready : Round.IsOver ? RoundStage.Finished : _paused ? RoundStage.Paused : RoundStage.Running;
-    private ScreenState View => new(Round, Stage, _replay, ReplayRates[_speedIndex], _fileBusy || _closing);
+    private ScreenState View => new(Round, Stage, _replay, ReplayRates[_speedIndex], _fileBusy || _closing, GameSpeeds[_gameSpeedIndex]);
     private bool Playing => !_closing && !_fileBusy && Stage == RoundStage.Running;
     private bool Manual => _replay is null && Round.Mode != GameMode.Spectate && !Round.Main.IsOver && Playing;
 
@@ -126,7 +128,7 @@ internal sealed class GameForm : Form
                 }
             }
 
-            _unspentMs += elapsed * (_replay is null ? 1 : ReplayRates[_speedIndex]);
+            _unspentMs += elapsed * (_replay is null ? GameSpeeds[_gameSpeedIndex] : ReplayRates[_speedIndex]);
             while (_unspentMs >= GameRound.StepMs && Playing)
             {
                 _unspentMs -= GameRound.StepMs;
@@ -195,6 +197,9 @@ internal sealed class GameForm : Form
                 break;
             case Command.Speed when _replay is not null:
                 _speedIndex = (_speedIndex + 1) % ReplayRates.Length;
+                break;
+            case Command.GameSpeed when _replay is null && Stage is (RoundStage.Ready or RoundStage.Paused):
+                _gameSpeedIndex = (_gameSpeedIndex + 1) % GameSpeeds.Length;
                 break;
         }
         Invalidate();
@@ -302,8 +307,8 @@ internal sealed class GameForm : Form
     }
 
     private static bool IsGameKey(Keys key) => key is Keys.Left or Keys.Right or Keys.Down or Keys.Up or
-        Keys.A or Keys.D or Keys.S or Keys.W or Keys.X or Keys.Z or Keys.Space or Keys.Enter or
-        Keys.P or Keys.Escape or Keys.R or Keys.F1 or Keys.F2 or Keys.F3 or Keys.F5 or Keys.F6 or Keys.F7 or Keys.F8;
+    Keys.A or Keys.D or Keys.S or Keys.W or Keys.X or Keys.Z or Keys.Space or Keys.Enter or
+    Keys.P or Keys.Escape or Keys.R or Keys.F1 or Keys.F2 or Keys.F3 or Keys.F5 or Keys.F6 or Keys.F7 or Keys.F8 or Keys.F9;
 
     protected override bool IsInputKey(Keys keyData) => IsGameKey(keyData & Keys.KeyCode) || base.IsInputKey(keyData);
 
@@ -328,6 +333,7 @@ internal sealed class GameForm : Form
             case Keys.F6: RunCommand(Command.OpenReplay); break;
             case Keys.F7: RunCommand(Command.ExitReplay); break;
             case Keys.F8: RunCommand(Command.Speed); break;
+            case Keys.F9: RunCommand(Command.GameSpeed); break;
             case Keys.Up or Keys.X or Keys.W: Apply(GameAction.Clockwise); break;
             case Keys.Z: Apply(GameAction.Counterclockwise); break;
             case Keys.Space: Apply(GameAction.HardDrop); break;
