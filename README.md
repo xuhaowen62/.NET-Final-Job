@@ -52,6 +52,17 @@ GitHub Actions 会在 Windows 上使用 .NET 10 自动执行还原、构建和�
 - 下次启动时，选 **继续上局** 会恢复棋盘、分数、下一块和对战剩余时间，先停在暂停状态，按 `Enter` 即可继续。选 **重新开始** 会丢弃旧进度，并以原模式开始新的一局。已经结束的对局不会再提示续玩。
 - 自动存档位于 `%LOCALAPPDATA%\ClassTetris\autosave.json`，独立于 XML 高分和手动导出的录像。没有有效存档也能开始游戏；保存失败时可以留在游戏中，排除文件占用或权限问题后再试。强制结束进程不会保存最新进度。
 
+可用隔离目录演示损坏存档，不会影响真实进度：
+
+```powershell
+$demo = Join-Path $env:TEMP ('ClassTetris-autosave-demo-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $demo | Out-Null
+Set-Content -LiteralPath (Join-Path $demo 'autosave.json') -Value '{broken'
+$env:CLASSTETRIS_SAVE_DIR = $demo
+& .\publish\ClassTetris.App.exe
+```
+
+程序会在底部提示上局进度已损坏，同时仍可正常开始新游戏。演示结束后执行 `Remove-Item Env:\CLASSTETRIS_SAVE_DIR` 恢复默认存档目录。
 ## 高分存档与异常演示
 
 本局分数和右上角的历史最高分均以十六进制显示，例如 `100 → 0x0064`。实际游玩时的玩家和 AI 成绩均参与最高分记录。存档路径为 `%LOCALAPPDATA%\ClassTetris\highscore.xml`，XML 中保存十进制整数（如 `<HighScore>400</HighScore>`）。没有存档时显示 `0x0000`；新高分会自动保存。损坏、占用和不可写时，窗口底部会显示实际警告，游戏可继续。
