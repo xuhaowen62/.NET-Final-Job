@@ -16,6 +16,8 @@ dotnet test .\ClassTetris.sln -c Release --no-build
 dotnet publish .\ClassTetris.App\ClassTetris.App.csproj -c Release --self-contained false -o .\publish
 ```
 
+GitHub Actions 会在 Windows 上使用 .NET 10 自动执行还原、构建和全部单元测试，结果见仓库的 **Actions** 页面。
+
 ## 模式与操作
 
 | 操作 | 按键 |
