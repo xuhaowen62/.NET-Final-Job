@@ -68,6 +68,16 @@ $env:CLASSTETRIS_SAVE_DIR = $demo
 
 打开后查看底部提示，按 `F3`、`Enter` 让 AI 取得分数。关闭游戏后，再运行上面最后一条命令即可查看读出的新纪录。演示完执行 `Remove-Item Env:\CLASSTETRIS_SAVE_DIR` 恢复默认存档目录。
 
+## 测试与稳健性验证
+
+当前测试套件共 **52 项**，在 Windows 上使用 .NET 10 执行全部通过。覆盖范围包括棋盘碰撞与边界、旋转和踢墙、消行及十六进制计分、等级加速、状态深复制、AI 落点搜索、双棋盘独立状态、随机种子确定性回放，以及高分和自动存档在文件缺失、损坏、被占用、只读、路径非法时的降级处理。
+
+```powershell
+dotnet test .\ClassTetris.sln -c Release
+```
+
+GitHub Actions 使用相同的构建和测试命令，提交后可在仓库 **Actions** 页面查看结果。
+
 ## 项目结构
 
 | 项目 | 用途 |
