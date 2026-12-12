@@ -51,6 +51,33 @@ public sealed class HighScoreStoreTests
     }
 
     [TestMethod]
+    public void MaximumSupportedScoreRoundTripsWithoutOverflow()
+    {
+        Assert.AreEqual(new HighScoreResult(long.MaxValue), _store.Save(long.MaxValue));
+        Assert.AreEqual(new HighScoreResult(long.MaxValue), new HighScoreStore(_dir).Load());
+        Assert.AreEqual(long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            XDocument.Load(SavePath).Root?.Value);
+    }
+
+    [DataTestMethod]
+    [DataRow("<HighScore>9223372036854775808</HighScore>")]
+    [DataRow("<HighScore>1.5</HighScore>")]
+    [DataRow("<HighScore>0x64</HighScore>")]
+    [DataRow("<HighScore></HighScore>")]
+    public void OutOfRangeOrNonDecimalScoresAreTreatedAsDamaged(string contents)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SavePath, contents);
+
+        var loaded = _store.Load();
+
+        Assert.AreEqual(0L, loaded.Score);
+        Assert.IsNotNull(loaded.Notice);
+        Assert.AreEqual(new HighScoreResult(100), _store.Save(100));
+        Assert.AreEqual(new HighScoreResult(100), _store.Load());
+    }
+
+    [TestMethod]
     public void OccupiedFileIsNotOverwrittenAndCanRecoverOnRetry()
     {
         _store.Save(200);
