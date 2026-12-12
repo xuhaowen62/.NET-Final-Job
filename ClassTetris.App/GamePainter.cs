@@ -152,6 +152,9 @@ internal sealed class GamePainter : IDisposable
             yield return new(new(32, ToolbarY, 122, 42), Command.Solo, "单人", "F1", view.Round.Mode == GameMode.Solo);
             yield return new(new(164, ToolbarY, 151, 42), Command.Versus, "人机对战", "F2", view.Round.Mode == GameMode.Versus);
             yield return new(new(325, ToolbarY, 142, 42), Command.Spectate, "AI 观战", "F3", view.Round.Mode == GameMode.Spectate);
+            if (view.Stage is (RoundStage.Ready or RoundStage.Paused))
+                yield return new(new(490, ToolbarY, 170, 42), Command.GameSpeed,
+                    $"倍速 {view.GameSpeed:0.#}×", "F9");
         }
         var (label, key) = view.Stage switch
         {
@@ -238,7 +241,7 @@ internal sealed class GamePainter : IDisposable
     {
         var (title, hint) = view.Stage switch
         {
-            RoundStage.Ready => (secondary ? "AI 就绪" : "准备开始", "按 Enter 或点击「开始游戏」"),
+            RoundStage.Ready => (secondary ? "AI 就绪" : "准备开始", "按 Enter 开始，F9 调整倍速"),
             RoundStage.Paused => (view.Replay is null ? "游戏暂停" : "回放暂停", "按 Enter 或 P 继续"),
             RoundStage.Finished when view.Replay is { } playback =>
                 (playback.Fault is null ? "回放结束" : "回放中断", playback.Fault is null ? "按 R 从头播放，F7 返回" : "按 F7 返回，或打开其他录像"),
