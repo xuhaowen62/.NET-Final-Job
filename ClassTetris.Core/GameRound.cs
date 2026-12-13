@@ -50,7 +50,8 @@ public sealed class GameRound
 
 public sealed class LiveRound
 {
-    private const int AiIntervalTicks = 6;
+    private int AiIntervalTicks =>
+Math.Max(2, 6 - ((Round.Opponent?.Level ?? Round.Main.Level) - 1) / 4);
     private readonly List<RecordedMove> _moves = [];
     private int _commandsThisTick;
     private bool _recordingFull;
