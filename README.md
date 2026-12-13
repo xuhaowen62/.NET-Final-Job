@@ -1,5 +1,7 @@
 # 俄罗斯方块
 
+> **版本状态：最终演示版（2026-12-13）**
+
 这是一个使用 C# 和 Windows Forms 编写的桌面俄罗斯方块，棋盘为 **12 列 × 16 行**。游戏和传统算法 AI 均离线运行，程序不依赖第三方运行库。
 
 ## 运行环境与启动方式
@@ -17,6 +19,8 @@ dotnet publish .\ClassTetris.App\ClassTetris.App.csproj -c Release --self-contai
 ```
 
 GitHub Actions 会在 Windows 上使用 .NET 10 自动执行还原、构建和全部单元测试，结果见仓库的 **Actions** 页面。
+
+> GitHub 仓库只保存源码、测试和说明文件，不提交 `publish` 构建产物。运行发布版时，请按上方命令在本地生成 `publish`；提交课程作业时，请单独附带整个 `publish` 文件夹。
 
 ## 模式与操作
 
